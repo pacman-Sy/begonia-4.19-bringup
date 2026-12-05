@@ -1,0 +1,75 @@
+name: Vendor image
+
+# Rebuilds a flashable vendor.img from the Lunaris-AOSP ROM vendor image
+# plus the vendor tree blobs. The image is ~1.6 GB, so it is uploaded to
+# gofile instead of as a GitHub Actions artifact (only the small metadata
+# goes into the artifact).
+
+on:
+  workflow_dispatch:
+    inputs:
+      rom_url:
+        description: "ROM zip URL"
+        required: false
+        default: "https://sourceforge.net/projects/begoniadump/files/LunarisAosp/Lunaris-AOSP-begonia-UNOFFICIAL-3.12-VANILLA-2026091306.zip/download"
+      vendor_ref:
+        description: "vendor_redmi_begonia branch"
+        required: false
+        default: "begonia-4.19"
+
+permissions:
+  contents: read
+
+jobs:
+  vendor:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 120
+
+    steps:
+      - name: Checkout bringup
+        uses: actions/checkout@v4
+
+      - name: Checkout vendor tree
+        uses: actions/checkout@v4
+        with:
+          repository: pacman-Sy/vendor_redmi_begonia
+          ref: ${{ inputs.vendor_ref }}
+          path: vendor
+
+      - name: Tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            unzip brotli e2fsprogs python3 curl
+
+      - name: Download ROM
+        run: |
+          mkdir -p rom
+          curl -L --retry 3 -o rom/rom.zip "${{ inputs.rom_url }}"
+
+      - name: Extract vendor image
+        run: |
+          ./scripts/extract-rom.sh rom/rom.zip rom
+
+      - name: Sync vendor tree into vendor.img
+        run: |
+          ./scripts/repack-vendor.sh rom/vendor.img vendor/proprietary/vendor rom/vendor_fs
+
+      - name: Hash
+        run: |
+          mkdir -p artifacts
+          sha256sum rom/vendor.img > artifacts/vendor.img.sha256
+          cat artifacts/vendor.img.sha256
+
+      - name: Upload vendor.img to gofile
+        env:
+          GOFILE_TOKEN: ${{ secrets.GOFILE_TOKEN }}
+        run: |
+          ./scripts/upload-gofile.sh rom/vendor.img | tee artifacts/gofile-url.txt
+
+      - name: Upload metadata artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: vendor-metadata-${{ github.sha }}
+          path: artifacts/
+          if-no-files-found: error

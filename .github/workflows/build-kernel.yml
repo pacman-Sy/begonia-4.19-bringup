@@ -1,0 +1,70 @@
+name: Build begonia kernel
+
+on:
+  push:
+    branches: [ "lineage-24.0-begonia" ]
+  pull_request:
+    branches: [ "lineage-24.0-begonia" ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: begonia (MT6785, 4.19)
+    runs-on: ubuntu-22.04
+    timeout-minutes: 180
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Install toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            bc bison flex libssl-dev libelf-dev \
+            clang-14 lld-14 llvm-14 \
+            gcc-aarch64-linux-gnu binutils-aarch64-linux-gnu \
+            gcc-arm-linux-gnueabi cpio kmod
+          clang-14 --version
+
+      - name: Configure
+        run: |
+          make -j"$(nproc)" O=out ARCH=arm64 \
+            CC=clang-14 LD=ld.lld-14 AR=llvm-ar-14 NM=llvm-nm-14 \
+            OBJCOPY=llvm-objcopy-14 OBJDUMP=llvm-objdump-14 STRIP=llvm-strip-14 \
+            CLANG_TRIPLE=aarch64-linux-gnu- \
+            CROSS_COMPILE=aarch64-linux-gnu- \
+            CROSS_COMPILE_ARM32=arm-linux-gnueabi- \
+            begonia_defconfig
+
+      - name: Build
+        run: |
+          make -j"$(nproc)" O=out ARCH=arm64 \
+            CC=clang-14 LD=ld.lld-14 AR=llvm-ar-14 NM=llvm-nm-14 \
+            OBJCOPY=llvm-objcopy-14 OBJDUMP=llvm-objdump-14 STRIP=llvm-strip-14 \
+            CLANG_TRIPLE=aarch64-linux-gnu- \
+            CROSS_COMPILE=aarch64-linux-gnu- \
+            CROSS_COMPILE_ARM32=arm-linux-gnueabi- \
+            Image.gz-dtb dtbs
+
+      - name: Collect artifacts
+        run: |
+          mkdir -p artifacts
+          cp out/arch/arm64/boot/Image.gz-dtb artifacts/
+          cp out/arch/arm64/boot/dts/mediatek/mt6785.dtb artifacts/
+          cp out/arch/arm64/boot/dts/mediatek/begonia.dtbo artifacts/
+          cp out/.config artifacts/kernel.config
+          ( cd artifacts && sha256sum * > SHA256SUMS.txt )
+          ls -l artifacts
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: begonia-kernel-${{ github.sha }}
+          path: artifacts/
+          if-no-files-found: error
